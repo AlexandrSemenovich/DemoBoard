@@ -4,7 +4,7 @@ MicroDS3231 rtc;
 GyverBME280 bme;
 GFX1 TFT;
 
-STRP2 strip;
+STRP1 strip;
 MT16 matrix;
 
 uint8_t dim = MATBIG_NUM;
@@ -25,13 +25,13 @@ void initializeHardware() {
   Wire.begin();
   Serial.begin(9600);
   Serial.println();
-  Serial.println(F("Demo Start"));
+  Serial.println("Demo Start");
 
   TFT.Init();
   TFT.Print("Demo Start", 20, 45, 2, Display_Color_White);
 
   if (!bme.begin(ADR_BME)) {
-    Serial.println(F("Error in BME280!"));
+    Serial.println("Error in BME280!");
   }
 
   digitalWrite(PIN_BEEP, HIGH);

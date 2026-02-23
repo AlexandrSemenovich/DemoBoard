@@ -1,22 +1,123 @@
 #include "scenes.h"
 #include "config.h"
+#include <avr/pgmspace.h>
 
-void runDemoSequence() {
-  //displayBelarusScene();
-  //runStartupLightShow();
-  //promoteProgrammingStudy();
-  runStripDemo();
-  //promoteDeviceControl();
-  //showClockAndEnvironment();
-  //showSoundVisualizer();
-}
+#ifndef ENABLE_DEVICE_SCENE
+#define ENABLE_DEVICE_SCENE 0
+#endif
+
+#ifndef ENABLE_SOUND_SCENE
+#define ENABLE_SOUND_SCENE 0
+#endif
+
+using SceneFn = void (*)();
 
 namespace {
-void showStripBanner(const __FlashStringHelper* title, uint16_t accentColor) {
-  TFT.fillScreen(Display_Color_Black);
-  TFT.Print("LED DEMO", 6, 6, 1, accentColor);
-  TFT.Print(title, 6, 36, 2, accentColor);
+mData readPaletteColor(const mData* table, uint8_t index) {
+  return static_cast<mData>(pgm_read_dword(&table[index]));
 }
+
+mData belarusFlagColor(uint16_t index, uint16_t redEnd, uint16_t whiteBand) {
+  if (index < redEnd) {
+    return mRed;
+  }
+  if (index < redEnd + whiteBand) {
+    return mWhite;
+  }
+  return mGreen;
+}
+
+mData programmingBaseColor(uint16_t index, uint8_t phase) {
+  switch ((index + phase) % 3) {
+    case 0:
+      return mBlue;
+    case 1:
+      return mTeal;
+    default:
+      return mGreen;
+  }
+}
+
+void showStripBanner(PGM_P title, uint16_t accentColor) {
+  char buffer[40];
+  strncpy_P(buffer, title, sizeof(buffer) - 1);
+  buffer[sizeof(buffer) - 1] = '\0';
+
+  TFT.Intro2(accentColor);
+  TFT.Print("LED-ДЕМО", 10, 15, 2, Display_Color_White);
+  TFT.Print("АНИМАЦИЯ", 10, 43, 2, Display_Color_White);
+  TFT.Print(buffer, 10, 73, 2, accentColor);
+}
+
+void fillStripSolid(mData color) {
+  for (uint16_t i = 0; i < dims; i++) {
+    strip.set(i, color);
+  }
+}
+
+
+uint16_t valueToLedIndex(float value, float minValue, float maxValue) {
+  if (dims == 0 || maxValue <= minValue) {
+    return 0;
+  }
+  if (value < minValue) value = minValue;
+  if (value > maxValue) value = maxValue;
+  float normalized = (value - minValue) / (maxValue - minValue);
+  return static_cast<uint16_t>(normalized * (dims - 1));
+}
+
+void renderStripMeter(uint16_t activeLed, mData activeColor, mData inactiveColor = mBlack) {
+  if (dims == 0) {
+    return;
+  }
+  if (activeLed >= dims) {
+    activeLed = dims - 1;
+  }
+  for (uint16_t i = 0; i < dims; i++) {
+    strip.set(i, (i <= activeLed) ? activeColor : inactiveColor);
+  }
+}
+
+const mData kStartupPalette[] PROGMEM = {mRed, mOrange, mYellow, mGreen};
+constexpr uint8_t kStartupPaletteLen = sizeof(kStartupPalette) / sizeof(kStartupPalette[0]);
+
+const mData kStripPalette[] PROGMEM = {mRed, mOrange, mYellow, mGreen, mBlue, mMagenta};
+constexpr uint8_t kStripPaletteLen = sizeof(kStripPalette) / sizeof(kStripPalette[0]);
+
+const char kBannerWave[] PROGMEM = "Радуга-волна";
+const char kBannerMirror[] PROGMEM = "Зеркальные бегуны";
+const char kBannerSpark[] PROGMEM = "Искры идей";
+const char kBannerBreath[] PROGMEM = "Тихое дыхание";
+const char kBannerRiver[] PROGMEM = "Цифровая река";
+
+void applyPaletteWave(uint16_t offset, const mData* palette, uint8_t paletteLen) {
+  for (uint16_t i = 0; i < dims; i++) {
+    strip.set(i, readPaletteColor(palette, (i + offset) % paletteLen));
+  }
+}
+
+const SceneFn kScenes[] PROGMEM = {
+    displayBelarusScene,
+    runStartupLightShow,
+    promoteProgrammingStudy,
+    runStripDemo,
+    showClockAndEnvironment,
+#if ENABLE_DEVICE_SCENE
+    promoteDeviceControl,
+#endif
+#if ENABLE_SOUND_SCENE
+    showSoundVisualizer,
+#endif
+};
+
+constexpr uint8_t kSceneCount = sizeof(kScenes) / sizeof(kScenes[0]);
+}
+
+void runDemoSequence() {
+  for (uint8_t i = 0; i < kSceneCount; i++) {
+    SceneFn fn = reinterpret_cast<SceneFn>(pgm_read_ptr(&kScenes[i]));
+    fn();
+  }
 }
 
 void displayBelarusScene() {
@@ -39,19 +140,36 @@ void displayBelarusScene() {
     strip.clear();
     strip.show();
     delay(1);
-    for (uint8_t i = dims - 1; i >= 1; i--) {
-      if (i > dims / 3) strip.set(0, mRed);
-      else strip.set(0, mGreen);
+
+    const uint16_t redEnd = (dims * 2) / 3;
+    uint16_t whiteBand = dims / 12;
+    if (whiteBand == 0) {
+      whiteBand = 1;
+    }
+
+    for (uint16_t i = 0; i < dims; i++) {
+      strip.set(i, belarusFlagColor(i, redEnd, whiteBand));
       strip.show();
-      delay(20);
-      for (uint8_t j = 1; j <= i; j++) {
-        if (i != 1) strip.set(j - 1, mBlack);
-        if (i > dims / 4) strip.set(j, mRed);
-        else strip.set(j, mGreen);
+      delay(10);
+    }
+
+    uint16_t highlightWidth = dims / 15;
+    if (highlightWidth == 0) {
+      highlightWidth = 1;
+    }
+
+    for (uint8_t wave = 0; wave < 4; wave++) {
+      for (uint16_t head = 0; head < dims + highlightWidth; head++) {
+        for (uint16_t i = 0; i < dims; i++) {
+          bool highlight = (i >= head && i < head + highlightWidth);
+          strip.set(i, highlight ? mWhite : belarusFlagColor(i, redEnd, whiteBand));
+        }
         strip.show();
-        delay(20);
+        delay(18);
       }
     }
+
+    strip.setBrightness(150);
   }
 
   if (dim > 0) {
@@ -108,6 +226,30 @@ void runStartupLightShow() {
     digitalWrite(PIN_RED, LOW);
     delay(200);
   }
+
+  if (dims > 0) {
+    strip.setBrightness(160);
+
+    for (uint8_t wave = 0; wave < 8; wave++) {
+      for (uint16_t i = 0; i < dims; i++) {
+        strip.set(i, readPaletteColor(kStartupPalette, (i + wave) % kStartupPaletteLen));
+      }
+      strip.show();
+      delay(80);
+    }
+
+    long totalLeds = dims;
+    for (uint16_t sparkle = 0; sparkle < dims; sparkle++) {
+      uint16_t pos = static_cast<uint16_t>(random(totalLeds));
+      strip.set(pos, mWhite);
+      strip.show();
+      delay(25);
+      strip.set(pos, readPaletteColor(kStartupPalette, pos % kStartupPaletteLen));
+    }
+
+    strip.clear();
+    strip.show();
+  }
 }
 
 void promoteProgrammingStudy() {
@@ -124,30 +266,40 @@ void promoteProgrammingStudy() {
     delay(1);
   }
   if (dims > 0) {
-    strip.setBrightness(100);
+    strip.setBrightness(120);
     strip.clear();
     strip.show();
     delay(20);
-    for (int i = 0; i <= 11; i++) {
-      strip.set(i, mWhite);
+
+    for (uint16_t i = 0; i < dims; i++) {
+      strip.set(i, programmingBaseColor(i, 0));
     }
     strip.show();
-    for (int d = 0; d <= 4; d++) {
-      for (int i = 0; i <= 11; i++) {
-        strip.set(i, mBlue);
-        strip.set(i - 1, mWhite);
-        delay(50);
+
+    uint16_t highlightWidth = dims / 10;
+    if (highlightWidth == 0) {
+      highlightWidth = 1;
+    }
+
+    for (uint8_t pass = 0; pass < 3; pass++) {
+      for (uint16_t head = 0; head < dims + highlightWidth; head++) {
+        for (uint16_t i = 0; i < dims; i++) {
+          bool highlight = (i >= head && i < head + highlightWidth);
+          strip.set(i, highlight ? mWhite : programmingBaseColor(i, pass));
+        }
         strip.show();
-        delay(1);
-      }
-      for (int j = 11; j >= 0; j--) {
-        strip.set(j, mBlue);
-        strip.set(j + 1, mWhite);
-        delay(50);
-        strip.show();
-        delay(1);
+        delay(30);
       }
     }
+
+    for (uint16_t pulse = 0; pulse < dims / 2; pulse++) {
+      uint16_t pos = static_cast<uint16_t>(random(static_cast<long>(dims)));
+      strip.set(pos, mMagenta);
+      strip.show();
+      delay(20);
+      strip.set(pos, programmingBaseColor(pos, 1));
+    }
+
     strip.clear();
     strip.show();
     delay(1);
@@ -182,60 +334,76 @@ void runStripDemo() {
     return;
   }
 
-  static const mData mColors[] = {mRed, mOrange, mYellow, mGreen, mBlue, mMagenta};
   strip.setBrightness(150);
   strip.clear();
   strip.show();
 
-  showStripBanner(F("Радуга"), Display_Color_Magenta);
-  for (uint8_t wave = 0; wave < 4; wave++) {
-    for (uint8_t i = 0; i < dims; i++) {
-      strip.set(i, mColors[(i + wave) % (sizeof(mColors) / sizeof(mColors[0]))]);
-      strip.show();
-      delay(20);
-    }
-  }
-
-  showStripBanner(F("Двойные бегуны"), Display_Color_Cyan);
-  for (uint8_t lap = 0; lap < 3; lap++) {
-    for (uint8_t head = 0; head < dims; head++) {
-      strip.clear();
-      strip.set(head, mWhite);
-      if (head < dims) {
-        strip.set(dims - 1 - head, mBlue);
-      }
-      strip.show();
-      delay(18);
-    }
-  }
-
-  showStripBanner(F("Свечение"), Display_Color_Yellow);
-  for (uint8_t sparkle = 0; sparkle < 30; sparkle++) {
-    uint8_t pos = random(dims);
-    strip.set(pos, mColors[random(sizeof(mColors) / sizeof(mColors[0]))]);
+  showStripBanner(kBannerWave, Display_Color_Magenta);
+  for (uint16_t shift = 0; shift < dims * 3; shift++) {
+    applyPaletteWave(shift, kStripPalette, kStripPaletteLen);
     strip.show();
-    delay(40);
-    strip.set(pos, mBlack);
+    delay(35);
   }
 
-  showStripBanner(F("Дыхание"), Display_Color_Cyan);
+  showStripBanner(kBannerMirror, Display_Color_Cyan);
+  uint16_t tailLength = dims / 12;
+  if (tailLength == 0) {
+    tailLength = 1;
+  }
+  for (uint8_t lap = 0; lap < 3; lap++) {
+    for (uint16_t head = 0; head < dims; head++) {
+      strip.clear();
+      for (uint16_t t = 0; t < tailLength && head >= t; t++) {
+        strip.set(head - t, mWhite);
+      }
+      uint16_t mirrorHead = dims - 1 - head;
+      for (uint16_t t = 0; t < tailLength && mirrorHead + t < dims; t++) {
+        strip.set(mirrorHead + t, mBlue);
+      }
+      strip.show();
+      delay(22);
+    }
+  }
+
+  showStripBanner(kBannerSpark, Display_Color_Yellow);
+  fillStripSolid(mBlack);
+  strip.show();
+  for (uint16_t sparkle = 0; sparkle < dims * 3; sparkle++) {
+    uint16_t pos = static_cast<uint16_t>(random(static_cast<long>(dims)));
+    strip.set(pos, readPaletteColor(kStripPalette, random(kStripPaletteLen)));
+    if (pos > 0) strip.set(pos - 1, mWhite);
+    if (pos + 1 < dims) strip.set(pos + 1, mWhite);
+    strip.show();
+    delay(35);
+    strip.set(pos, mBlack);
+    if (pos > 0) strip.set(pos - 1, mBlack);
+    if (pos + 1 < dims) strip.set(pos + 1, mBlack);
+  }
+
+  showStripBanner(kBannerBreath, Display_Color_Cyan);
+  fillStripSolid(mTeal);
   for (uint8_t cycle = 0; cycle < 3; cycle++) {
-    for (uint8_t level = 40; level <= 150; level += 5) {
+    for (uint8_t level = 40; level <= 150; level += 4) {
       strip.setBrightness(level);
-      for (uint8_t i = 0; i < dims; i++) {
-        strip.set(i, mTeal);
-      }
       strip.show();
       delay(25);
     }
-    for (int level = 150; level >= 40; level -= 5) {
+    for (int level = 150; level >= 40; level -= 4) {
       strip.setBrightness(level);
-      for (uint8_t i = 0; i < dims; i++) {
-        strip.set(i, mTeal);
-      }
       strip.show();
       delay(25);
     }
+  }
+
+  showStripBanner(kBannerRiver, Display_Color_Blue);
+  for (uint16_t wave = 0; wave < dims * 2; wave++) {
+    for (uint16_t i = 0; i < dims; i++) {
+      uint16_t mirrored = (i < dims / 2) ? i : (dims - 1 - i);
+      bool crest = ((mirrored + wave) % 6) < 3;
+      strip.set(i, crest ? mBlue : mWhite);
+    }
+    strip.show();
+    delay(28);
   }
 
   strip.setBrightness(150);
@@ -245,6 +413,10 @@ void runStripDemo() {
 
 void promoteDeviceControl() {
   strip.clear();
+  if (dims > 0) {
+    renderStripMeter(dims - 1, mMagenta, mMagenta);
+    strip.show();
+  }
   delay(2000);
   matrix.setBrightness(20);
   matrix.fill(mMagenta);
@@ -259,6 +431,12 @@ void promoteDeviceControl() {
   digitalWrite(PIN_MOSFET, HIGH);
   delay(4000);
   digitalWrite(PIN_MOSFET, LOW);
+
+  if (dims > 0) {
+    renderStripMeter(dims / 3, mBlue, mBlack);
+    strip.show();
+    delay(500);
+  }
 
   matrix.fill(mBlue);
   matrix.show();
@@ -286,6 +464,12 @@ void showClockAndEnvironment() {
   Serial.println(dt);
   delay(2000);
 
+  uint8_t minuteValue = rtc.getMinutes();
+  if (dims > 0) {
+    renderStripMeter(valueToLedIndex(minuteValue, 0, 59), mWhite, mBlack);
+    strip.show();
+  }
+
   matrix.fill(mWhite);
   matrix.show();
   delay(1);
@@ -301,17 +485,29 @@ void showClockAndEnvironment() {
   delay(1);
 
   TFT.Print("Температура", 15, 30, 2, Display_Color_Black);
+  if (dims > 0) {
+    renderStripMeter(valueToLedIndex(bme.readTemperature(), -20, 40), mRed, mBlue);
+    strip.show();
+  }
   TFT.Print(bme.readTemperature(), 22, 60, 3, Display_Color_Black, 4, 1);
   TFT.Print("o", 106, 52, 2, Display_Color_Black);
   TFT.Print("C", 120, 60, 3, Display_Color_Black);
   delay(2000);
   TFT.fillScreen(Display_Color_Cyan);
   TFT.Print("Влажность", 22, 30, 2, Display_Color_Blue);
+  if (dims > 0) {
+    renderStripMeter(valueToLedIndex(bme.readHumidity(), 0, 100), mBlue, mBlack);
+    strip.show();
+  }
   TFT.Print(bme.readHumidity(), 25, 60, 3, Display_Color_Blue, 4, 1);
   TFT.Print("%", 112, 60, 3, Display_Color_Blue);
   delay(2000);
   TFT.fillScreen(Display_Color_Cyan);
   TFT.Print("Атм.давление", 10, 30, 2, Display_Color_Blue);
+  if (dims > 0) {
+    renderStripMeter(valueToLedIndex(bme.readPressure(), 95000, 105000), mYellow, mBlack);
+    strip.show();
+  }
   TFT.Print(bme.readPressure(), 1, 60, 3, Display_Color_Blue, 6, 0);
   TFT.Print("Pa", 115, 60, 3, Display_Color_Blue);
   delay(2000);
@@ -321,6 +517,10 @@ void showClockAndEnvironment() {
   double l = double(analogRead(PIN_DARK));
   int j = int(l * l * 0.0027 - 0.8 * l) / 10 * 10;
   if (j < 0) j = 0;
+  if (dims > 0) {
+    renderStripMeter(valueToLedIndex(j, 0, 1000), mGreen, mBlack);
+    strip.show();
+  }
   TFT.Print(j, 15, 70, 3, Display_Color_Blue);
   TFT.Print("Lux", 75, 70, 3, Display_Color_Blue);
   TFT.Print(analogRead(PIN_DARK), 105, 110, 2, Display_Color_Blue);

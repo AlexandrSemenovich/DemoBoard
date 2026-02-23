@@ -14,7 +14,7 @@ extern MicroDS3231 rtc;
 extern GyverBME280 bme;
 extern GFX1 TFT;
 
-extern STRP2 strip;
+extern STRP1 strip;
 extern MT16 matrix;
 
 extern uint8_t dim;
